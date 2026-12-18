@@ -1,0 +1,6 @@
+symbol,company_name,sector,market_cap_cr,promoter_holding_pct,shareholding_as_of,market_cap_as_of,source
+RELIANCE,Reliance Industries Ltd,Energy,1900000,50.1,2026-09-30,2026-12-17,illustrative_sample
+TCS,Tata Consultancy Services Ltd,Information Technology,1400000,71.7,2026-09-30,2026-12-17,illustrative_sample
+HDFCBANK,HDFC Bank Ltd,Banking,1300000,0.0,2026-09-30,2026-12-17,illustrative_sample
+TMPV,Tata Motors Passenger Vehicles Ltd,Automobile,180000,42.6,2026-09-30,2026-12-17,illustrative_sample
+SUNPHARMA,Sun Pharmaceutical Industries Ltd,Pharmaceuticals,450000,54.5,2026-09-30,2026-12-17,illustrative_sample

@@ -1,0 +1,2 @@
+[console_scripts]
+nse-alpha = nse_alpha.cli:main
