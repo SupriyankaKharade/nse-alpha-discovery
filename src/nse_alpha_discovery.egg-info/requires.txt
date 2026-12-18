@@ -1,9 +1,0 @@
-pandas<3.0,>=2.0
-numpy<3.0,>=1.24
-yfinance<2.0,>=0.2.40
-tabulate>=0.9
-
-[dev]
-pytest>=8.0
-pytest-cov>=5.0
-ruff>=0.5

@@ -12,3 +12,4 @@ htmlcov/
 outputs/
 data/raw/
 data/processed/
+*.egg-info/
