@@ -1,35 +1,42 @@
-# Architecture and engineering contracts
+# Architecture — V0.3
 
-## Data flow
+```text
+NSE EQ + SME security masters
+            |
+            v
+Full symbol universe + metadata cache (market cap / sector)
+            |
+            +----> NSE master instrument exclusions ledger
+            |
+            v
+Classification on full universe (AMFI ranks if provided; else estimated cap ranks)
+            |
+            v
+Fundamental eligibility screen -----------------> fundamental_exclusions.csv
+            |
+            v
+10y daily adjusted prices + local cache
+            |
+            v
+History + liquidity screen ----------------------> price_exclusions.csv
+            |
+            v
+Multi-horizon metrics + coverage gate -----------> score_coverage_exclusions.csv
+            |
+            v
+Sector/size percentile scoring + independent segment ranks
+            |
+            v
+CSV reports + market breadth + screening audit
+```
 
-`Universe CSV -> strict filter -> price adapter -> per-symbol metrics -> cross-sectional median -> transparent score -> CSV/Markdown outputs`
+## Data contracts
 
-## Core contracts
+- NSE master supplies symbol, company name, listing board and (where available) ISIN.
+- Yahoo metadata supplies current market cap and sector only. Insider ownership is never substituted for promoter holding.
+- Optional official AMFI CSV contract: `symbol,market_cap_rank`.
+- Price rows: `date,symbol,open,high,low,close,volume` with auto-adjusted OHLC from Yahoo.
 
-- Symbols are stored without the `.NS` provider suffix.
-- Market capitalisation is denominated in INR crore.
-- Promoter holding is a percentage from 0 to 100.
-- Returns are decimal fractions internally (0.05 = 5%).
-- Each stock's time series is sorted chronologically and duplicate dates are collapsed to the last record.
-- Cross-sectional medians are calculated separately for each date across symbols with a valid daily return.
-- A missing return remains missing; it is not converted to zero.
-- The universe is point-in-time only to the extent the supplied CSV is point-in-time. Historical backtests must not use today's constituents/ownership values for past dates.
+## Failure policy
 
-## Failure handling
-
-- A malformed universe or price CSV fails fast with a useful validation error.
-- Provider errors are isolated per ticker; an entirely empty fetch fails the run.
-- A run with no qualifying companies exits without producing fabricated observations.
-- Reports label the output as research, not investment advice.
-
-## Algorithm complexity
-
-- Streaming median insertion: O(log n); median lookup: O(1).
-- Top-K using heap selection: O(n log k) expected implementation complexity.
-- Rolling max/min: O(n) per series using monotonic deque.
-- LIS: O(n log n).
-- Kadane: O(n).
-
-## Security and operations
-
-No secrets or API keys are required. Do not commit broker credentials, personal tokens or private data. Treat downloaded announcements and financial documents as untrusted input. Keep source URL, reporting date and retrieval timestamp with each fundamental dataset.
+Provider errors are logged and missing metadata/prices are screened out with explicit audit reasons. Do not silently fill unknown fundamentals or price history with zeros. Metadata and price caches reduce repeated calls but must be refreshed and validated for production research.

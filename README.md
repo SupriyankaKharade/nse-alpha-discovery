@@ -1,177 +1,129 @@
-# NSE Alpha Discovery Engine
+# NSE Alpha Discovery — V0.3 Full-Universe Research Engine
 
-A free-first, Python-based NSE equity research toolkit that applies practical DSA patterns to a filtered stock universe. It is designed for VS Code development, GitHub version control, automated tests, and optional scheduled GitHub Actions runs.
+A free-first NSE quantitative research pipeline. It is a **screening and research tool**, not a return predictor or buy/sell system.
 
-> **Important:** This is a research and learning project, not investment advice or an automated trading system. The bundled CSVs contain illustrative sample values only. They are not verified current NSE facts and must never be used to make investment decisions.
+## V0.3 architecture
 
-## What it currently does
+The pipeline now follows an auditable elimination-first process:
 
-- Loads a company universe CSV and filters on **market cap > ₹5,000 crore** and **promoter holding > 40%** (strictly greater than, not greater-than-or-equal).
-- Loads local OHLCV CSV data or fetches historical prices using `yfinance` (`SYMBOL.NS`). Yahoo Finance access is unofficial, best-effort, may be delayed/throttled/incomplete, and is not an official NSE data feed.
-- Calculates 20/60/252-session returns where enough history exists, volume ratio, prior 50-session high breakout flag, annualised volatility, observed maximum drawdown, positive-day ratio and a 20-session LIS feature.
-- Uses a two-heap `MedianFinder` to calculate the cross-sectional median daily return by date.
-- Uses heap-based Top-K ranking and generates transparent research flags and a heuristic score.
-- Writes CSV rankings, market breadth and a Markdown research snapshot.
-- Includes unit/integration tests and GitHub Actions CI.
+1. Download the NSE equity-segment security master (EQ series) and NSE SME list.
+2. Exclude obvious non-common-equity instruments from the master list.
+3. Enrich the complete symbol list with Yahoo Finance sector and market-cap metadata. Metadata is cached so subsequent runs fetch only new symbols unless explicitly refreshed.
+4. Classify the complete universe before applying filters. Official AMFI ranks can be supplied; otherwise the system uses an explicitly labelled current-market-cap estimate across the complete downloaded universe.
+5. Apply market-cap and promoter-holding filters. Defaults are disabled so small caps are not removed by a large minimum market-cap threshold. Yahoo insider ownership is **not** treated as promoter holding.
+6. Download 10 years of adjusted daily prices in chunks, with an incremental local CSV cache.
+7. Eliminate securities with insufficient price history or insufficient average traded value.
+8. Compute multi-horizon momentum, risk, liquidity and trend features; exclude low feature-coverage names.
+9. Rank independently within large-, mid- and small-cap universes, using sector+size percentile normalization where there are enough peers.
+10. Write a screening audit with explicit exclusion reasons.
 
-## 1. Requirements
+## Setup
 
-- Python 3.10 or newer (Python 3.11 recommended)
-- Git
-- VS Code (recommended)
-- Internet access only for fetching prices/installing dependencies; sample mode runs from local CSVs.
-
-All dependencies are free/open-source. No API key is required. GitHub Actions has free-tier limits; scheduled jobs are optional and depend on your account's available minutes.
-
-## 2. Open in VS Code
+Python 3.10+ is required. From the project root:
 
 ```bash
-git clone https://github.com/YOUR_GITHUB_USERNAME/nse-alpha-discovery.git
-cd nse-alpha-discovery
-code .
+python -m pip install -e ".[dev]"
+python -m pytest -q
 ```
 
-Create a virtual environment:
-
-**macOS/Linux**
-```bash
-python3 -m venv .venv
-source .venv/bin/activate
-python -m pip install --upgrade pip
-pip install -e ".[dev]"
-```
-
-**Windows PowerShell**
-```powershell
-py -3.11 -m venv .venv
-.\.venv\Scripts\Activate.ps1
-python -m pip install --upgrade pip
-pip install -e ".[dev]"
-```
-
-## 3. First run (offline sample data)
-
-This verifies that the application works without calling any market-data service:
+## First full-universe run
 
 ```bash
-python -m nse_alpha.cli --universe data/sample/universe.csv --prices-csv data/sample/prices.csv --output-dir outputs/reports
+python -m nse_alpha.cli \
+  --refresh-universe \
+  --period 10y \
+  --min-market-cap-cr 0 \
+  --min-promoter-holding 0 \
+  --min-history-years 5 \
+  --min-avg-traded-value-cr 0.5 \
+  --output-dir outputs/reports
 ```
 
-Or after installation:
+The first universe enrichment can take a long time because it requests metadata for thousands of symbols. It uses four workers by default and stores results in `data/cache/yahoo_metadata.csv`. Later runs use the cache. If NSE or Yahoo blocks requests, retry later; do not interpret a partial metadata result as a complete scan.
+
+For a faster smoke test using the bundled sample files (not five-year research):
 
 ```bash
-nse-alpha --universe data/sample/universe.csv --prices-csv data/sample/prices.csv
+python -m nse_alpha.cli \
+  --universe data/sample/universe.csv \
+  --prices-csv data/sample/prices.csv \
+  --min-history-years 0 \
+  --min-avg-traded-value-cr 0 \
+  --min-score-coverage 0 \
+  --output-dir outputs/sample-run
 ```
 
-Expected outputs:
+## Filters
 
-- `outputs/reports/opportunity_ranking.csv`
-- `outputs/reports/market_breadth.csv`
-- `outputs/reports/latest_report.md`
+- `--min-market-cap-cr 0`: no minimum market-cap filter. Increase to eliminate micro/small companies if desired.
+- `--min-promoter-holding 0`: disabled by default because the Yahoo metadata adapter does not provide a trustworthy promoter-holding field. If you supply a dated `promoter_holding_pct` column and set a positive threshold, missing values are excluded and recorded.
+- `--min-history-years 5`: require approximately five years of daily observations. Newly listed companies are therefore excluded from the primary ranking; they remain visible in the audit.
+- `--min-avg-traded-value-cr 0.5`: 20-session average traded value floor in INR crore. Set to 0 to disable.
+- `--min-score-coverage 70`: require at least 70% of configured feature weight to be observable.
 
-The sample data is deliberately tiny and illustrative. It tests the plumbing, not investment hypotheses.
+## Optional official AMFI ranks
 
-## 4. Configure a real stock universe
-
-Copy `data/raw/universe_template.csv` to `data/raw/universe.csv`, then populate it with verified values. Create `data/raw/universe.csv` with these required columns:
-
-| Column | Meaning | Example |
-|---|---|---|
-| `symbol` | NSE trading symbol without `.NS` | `RELIANCE` |
-| `company_name` | Company name | `Reliance Industries Ltd` |
-| `sector` | Sector classification | `Energy` |
-| `market_cap_cr` | Market capitalisation in ₹ crore | `1900000` |
-| `promoter_holding_pct` | Latest disclosed promoter + promoter group holding (%) | `50.1` |
-
-Recommended audit columns: `shareholding_as_of`, `market_cap_as_of`, `source`, `source_url`, `retrieved_at`. The loader preserves extra columns. Refresh the shareholding value from the latest official quarterly shareholding pattern and record its reporting date. Market cap must have a clearly recorded as-of date. Do not assume that promoter holding is available daily.
-
-**Data governance:** NSE filings and exchange data are the authoritative reference for disclosures. Review NSE data terms before bulk downloading or redistributing. Free third-party sources may have different definitions, delays, coverage and usage terms. Never fill missing promoter holdings with zero or infer market cap from an unverified source.
-
-## 5. Run with best-effort free historical prices
-
-Once `data/raw/universe.csv` is populated:
+Prepare a CSV with columns `symbol,market_cap_rank` from the latest official AMFI categorisation file and run:
 
 ```bash
-nse-alpha --universe data/raw/universe.csv --period 2y --output-dir outputs/reports
+python -m nse_alpha.cli --amfi-ranks data/raw/amfi_market_cap_ranks.csv
 ```
 
-The app requests each ticker as `SYMBOL.NS` from Yahoo Finance. Some symbols may fail, be renamed, have insufficient history or be unavailable. Check the console warnings and compare a sample against an authoritative source. For reproducible runs, save the provider output as a local CSV and rerun with `--prices-csv`.
+Official AMFI categories use ranks 1–100 (large), 101–250 (mid), and 251 onward (small). Symbols missing from the supplied official list are marked `unclassified`; the code deliberately does not mix official ranks with an independently ranked subset. See the [AMFI categorisation page](https://www.amfiindia.com/otherdata/categorisation-of-stocks).
 
-Price CSV required columns: `date,symbol,close,volume`. Optional: `open,high,low`. Dates should be ISO formatted and prices should be consistently adjusted or unadjusted. The provider currently uses adjusted prices. Do not mix adjusted and unadjusted series in one analysis.
+## Output files
 
-## 6. Run tests and quality checks
+`outputs/reports/` contains:
 
-```bash
-pytest
-pytest --cov=nse_alpha --cov-report=term-missing
-ruff check src tests
-```
+- `opportunity_ranking.csv` — all final ranked survivors.
+- `large_cap_ranking.csv`, `mid_cap_ranking.csv`, `small_cap_ranking.csv` — independent segment rankings (files are written even when empty).
+- `large_cap_top_20.csv`, `mid_cap_top_20.csv`, `small_cap_top_20.csv` — top K within each segment.
+- `screening_audit.csv` — all post-master exclusions and survivors with stage/reason.
+- `data/raw/nse_master_exclusions.csv` — NSE master rows excluded by series/name-based instrument rules.
+- `fundamental_exclusions.csv`, `price_exclusions.csv`, `no_price_history.csv`, `score_coverage_exclusions.csv` — stage-specific audit ledgers.
+- `market_breadth.csv`, `latest_report.md`.
 
-VS Code can run pytest from the Testing panel. GitHub Actions runs tests and Ruff on pushes and pull requests to `main` and `develop`.
+Caches:
+- `data/cache/yahoo_metadata.csv`
+- `data/cache/prices_daily.csv`
 
-## 7. Git and GitHub workflow
+## Quant research guardrails
 
-Create an empty GitHub repository named `nse-alpha-discovery`, then:
+- NSE's security master is a listing universe, not a guarantee that every instrument is a liquid ordinary share; exclusions and board coverage are recorded.
+- Yahoo Finance is unofficial, can throttle, omit fields, revise history or fail. Validate critical fundamentals with exchange filings/company disclosures.
+- Current market-cap estimates are not point-in-time AMFI ranks. Use official AMFI files for official large/mid/small labels.
+- A five- or ten-year lookback does not remove survivorship bias. A serious backtest needs historical constituents, delisted securities, point-in-time fundamentals, corporate actions, costs, slippage, capacity and walk-forward/out-of-sample evaluation.
+- Percentile weights are transparent research heuristics, not trained or validated alpha coefficients. Scores are relative ranks, not expected returns or probabilities.
+- Do not treat a high score as a buy signal.
 
-```bash
-git init
-git add .
-git commit -m "feat: scaffold NSE alpha discovery engine"
-git branch -M main
-git remote add origin https://github.com/YOUR_GITHUB_USERNAME/nse-alpha-discovery.git
-git push -u origin main
-```
+## V0.4 – Quant research quality layer
 
-Suggested branch model:
+V0.4 adds the following research controls and output files:
 
-- `main`: stable, tested version.
-- `develop`: integration branch.
-- `feature/<name>`: one scanner or algorithm per branch.
-- Pull requests: tests + Ruff must pass before merge.
+- `price_data_quality.csv`: per-symbol first/last date, observation count, stale flag (compared with the machine date) and five-year coverage flag. The cache also triggers a full-history recovery for symbols with fewer than 1,260 observations, with a 30-day per-symbol retry cooldown recorded in `price_history_recovery_attempts.csv`; this also catches apparently recent first dates caused by incomplete downloads without redownloading them on every scan.
+- `price_anomalies.csv`: invalid OHLC/volume rows and extreme daily moves. Extreme moves are flagged for corporate-action review; they are not automatically deleted.
+- `market_breadth.csv`: only dates with at least one valid constituent return are retained; includes advancers, decliners and advance/decline ratio.
+- `sector_analysis.csv` and `market_regime.csv`: descriptive cross-sectional sector strength and daily breadth regime.
+- Market-cap metadata recovery retries previously missing/failed records and estimates market cap from current price × shares when Yahoo's direct market-cap field is absent. The fallback is explicitly labeled as an estimate, not official exchange data.
+- `--financials` fetches current vendor financial-quality/valuation snapshots; `--refresh-financials` refreshes them. These fields are separate from the technical opportunity score and are not historical point-in-time fundamentals.
+- `--pit-snapshots data/raw/pit_signals_template.csv` runs a point-in-time backtest from dated signal snapshots. Required fields: `as_of_date,symbol,score`; optional factor columns are evaluated with rank IC. Results include estimated transaction costs, slippage, a liquidity participation/capital constraint, factor rank-IC, approximate Sharpe/excess-return metrics, and chronological 70/30 in-sample/out-of-sample summaries. Overlapping holding periods are skipped to avoid compounding overlapping returns.
 
 Example:
+
 ```bash
-git checkout -b feature/sector-relative-strength
-# implement + add tests
-git add src tests
-git commit -m "feat: add sector relative strength scanner"
-git push -u origin feature/sector-relative-strength
+python -m nse_alpha.cli \\
+  --refresh-universe --period 10y --min-market-cap-cr 0 \\
+  --min-promoter-holding 0 --min-history-years 5 \\
+  --min-avg-traded-value-cr 0.5 --min-score-coverage 70 \\
+  --financials --output-dir outputs/reports
 ```
 
-## 8. Optional daily GitHub Actions scan
+To run a historical test, first provide a genuine point-in-time snapshot CSV (not today's ranking copied into old dates) and a full historical OHLCV CSV that includes historical/delisted symbols where available:
 
-The workflow `.github/workflows/daily-scan.yml` is a manual/scheduled starter. Before enabling it:
+```bash
+python -m nse_alpha.cli --universe data/raw/universe.csv \\
+  --prices-csv data/raw/prices_with_delisted.csv --pit-snapshots data/raw/pit_signals.csv \\
+  --transaction-cost-bps 20 --slippage-bps 10 --output-dir outputs/backtest
+```
 
-1. Add a verified `data/raw/universe.csv` to the repository (or adapt the workflow to download a lawful, stable source).
-2. Change the workflow's universe argument from the sample CSV to `data/raw/universe.csv`.
-3. Review the data provider's terms and GitHub Actions free-tier limits.
-4. Enable Actions write permission if you want the workflow to commit generated reports.
-
-The scheduled workflow is not a guaranteed market-data service. Provider outages, throttling, symbol changes and GitHub schedule delays can occur. For that reason, it must not be treated as a trading alert system.
-
-## 9. Current algorithm inventory
-
-| Algorithm | Module | Stock-research use |
-|---|---|---|
-| Two heaps / streaming median | `algorithms/heaps.py` | Daily cross-sectional median return |
-| Heap Top-K | `algorithms/heaps.py` | Rank leading candidates |
-| Monotonic deque | `algorithms/windows.py` | Rolling highs/lows |
-| LIS, O(n log n) | `algorithms/dynamic.py` | Trend-shape feature on price series |
-| Kadane | `algorithms/dynamic.py` | Maximum contiguous return-sum primitive |
-| Sliding windows / pct change | `analytics/metrics.py` | 20/60/252-session returns and volume |
-
-The remaining roadmap (segment trees, graph analysis, filings NLP, portfolio optimisation, walk-forward backtesting and AI research agents) is intentionally not represented as completed functionality. Add each as a separately tested module rather than presenting a placeholder as a working feature.
-
-## 10. Known limitations and next engineering milestones
-
-1. **Universe refresh:** currently CSV-driven; build a versioned, source-attributed updater only after validating a permitted source.
-2. **Promoter data:** quarterly/periodic disclosures, not a live field. Track reporting period and ingestion timestamp.
-3. **Market cap:** must be timestamped and consistently defined; current project expects it as an input.
-4. **Price provider:** yfinance is unofficial and can fail. Add a provider interface and local cache before scaling to the full NSE universe.
-5. **Scoring:** heuristic ranking is explainable but unvalidated. It is not a probability or expected return.
-6. **Backtesting:** no production backtester yet. Add point-in-time universe membership, delisted stocks, transaction costs, slippage, liquidity constraints and walk-forward validation before evaluating strategies.
-7. **AI:** no paid LLM dependency is included. AI summaries can be added later using a locally run model or optional free-tier service, but all numerical calculations should remain deterministic Python.
-
-## License
-
-MIT for this project code. This license does not grant rights to third-party market data or exchange datasets; their terms continue to apply.
+**Research limitations:** Yahoo metadata and fundamentals are unofficial, incomplete and subject to revisions. Current financial snapshots are not PIT fundamentals. The included backtest engine does not create historical NSE constituents or delisting returns; a credible survivorship-free result still requires archived constituent universes, point-in-time financial statements, corporate-action/delisting treatment, realistic turnover and execution data. Do not interpret the backtest until those datasets are supplied and audited.

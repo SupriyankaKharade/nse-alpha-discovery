@@ -7,8 +7,8 @@ from nse_alpha.algorithms.heaps import MedianFinder
 
 
 def build_metrics(prices: pd.DataFrame, universe: pd.DataFrame,
-                  short: int = 20, medium: int = 60, long: int = 252,
-                  volume_window: int = 20, breakout_window: int = 50) -> pd.DataFrame:
+                  short: int = 21, medium: int = 63, long: int = 252,
+                  volume_window: int = 20, breakout_window: int = 55) -> pd.DataFrame:
     rows: list[dict] = []
     for symbol, group in prices.groupby("symbol"):
         g = group.sort_values("date").drop_duplicates("date", keep="last")
@@ -18,30 +18,34 @@ def build_metrics(prices: pd.DataFrame, universe: pd.DataFrame,
         returns = close.pct_change().dropna()
         latest = float(close.iloc[-1])
         def period_return(days: int) -> float:
-            if len(close) <= days:
-                return float("nan")
-            return float(close.iloc[-1] / close.iloc[-days - 1] - 1)
+            return float(close.iloc[-1] / close.iloc[-days - 1] - 1) if len(close) > days else float("nan")
         vol = g["volume"].astype(float) if "volume" in g else pd.Series(dtype=float)
         avg_vol = float(vol.tail(volume_window).mean()) if len(vol) else float("nan")
         current_vol = float(vol.iloc[-1]) if len(vol) else float("nan")
+        traded_value = (g["close"].astype(float) * vol).tail(volume_window) if len(vol) else pd.Series(dtype=float)
+        avg_traded_value_cr = float(traded_value.mean() / 1e7) if len(traded_value) else float("nan")
         prior = close.iloc[-breakout_window-1:-1]
         prior_high = float(prior.max()) if len(prior) == breakout_window else float("nan")
-        rolling_peak = close.cummax()
-        drawdown = close / rolling_peak - 1
+        drawdown = close / close.cummax() - 1
         daily_std = float(returns.std(ddof=1)) if len(returns) > 1 else float("nan")
         annual_vol = daily_std * np.sqrt(252) if np.isfinite(daily_std) else float("nan")
         rows.append({
-            "symbol": symbol, "latest_close": latest,
-            "return_20d": period_return(short), "return_60d": period_return(medium),
-            "return_252d": period_return(long), "avg_volume_20d": avg_vol,
+            "symbol": symbol, "price_history_start": pd.Timestamp(g["date"].min()).date().isoformat(),
+            "price_history_end": pd.Timestamp(g["date"].max()).date().isoformat(),
+            "price_observations": int(len(close)), "latest_close": latest,
+            "return_21d": period_return(21), "return_63d": period_return(63),
+            "return_126d": period_return(126), "return_252d": period_return(252),
+            "return_756d": period_return(756), "avg_volume_20d": avg_vol,
             "latest_volume": current_vol,
             "volume_ratio": current_vol / avg_vol if avg_vol and np.isfinite(avg_vol) else float("nan"),
-            "prior_50d_high": prior_high,
-            "breakout_50d": bool(np.isfinite(prior_high) and latest > prior_high),
+            "avg_traded_value_cr_20d": avg_traded_value_cr,
+            "prior_55d_high": prior_high,
+            "breakout_55d": bool(np.isfinite(prior_high) and latest > prior_high),
             "annualized_volatility": annual_vol,
             "max_drawdown_observed": float(drawdown.min()),
             "positive_day_ratio": float((returns > 0).mean()) if len(returns) else float("nan"),
             "uptrend_lis_20d": lis_length(close.tail(20).tolist()),
+            "return_skew_1y": float(returns.tail(252).skew()) if len(returns.tail(252)) > 2 else float("nan"),
         })
     metrics = pd.DataFrame(rows)
     if metrics.empty:
@@ -50,7 +54,6 @@ def build_metrics(prices: pd.DataFrame, universe: pd.DataFrame,
 
 
 def cross_sectional_median(prices: pd.DataFrame) -> pd.DataFrame:
-    """For each date, median same-day return across symbols with available data."""
     pivot = prices.pivot_table(index="date", columns="symbol", values="close", aggfunc="last").sort_index()
     daily_returns = pivot.pct_change(fill_method=None)
     rows = []
