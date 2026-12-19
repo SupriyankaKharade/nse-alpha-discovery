@@ -1,4 +1,4 @@
-# NSE Alpha Discovery — V0.3 Full-Universe Research Engine
+# NSE Alpha Discovery — V0.4 Quant Research Platform
 
 A free-first NSE quantitative research pipeline. It is a **screening and research tool**, not a return predictor or buy/sell system.
 
